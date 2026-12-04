@@ -492,6 +492,62 @@
       font: inherit; font-size: 13px;
     }
     .video-select:focus { border-color: #35d28b; box-shadow: 0 0 0 3px rgba(53,210,139,.12); }
+    .domain-card {
+      padding: 18px 20px;
+      border: 1px solid #25313d;
+      border-radius: 12px;
+      background: #111821;
+      margin-bottom: 18px;
+    }
+    .domain-card-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+    .domain-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(215px, 1fr));
+      gap: 8px;
+      margin-top: 4px;
+    }
+    .domain-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      border: 1px solid #2c3a48;
+      border-radius: 9px;
+      background: #0b1219;
+      font-size: 12px;
+      color: #dce5ee;
+    }
+    .domain-item.excluded { opacity: .5; border-style: dashed; }
+    .domain-item.excluded .domain-name { text-decoration: line-through; }
+    .domain-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .domain-item .action-button { padding: 5px 9px; font-size: 11px; flex-shrink: 0; }
+    .domain-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      margin-bottom: 6px;
+      padding: 3px 8px;
+      border-radius: 20px;
+      background: #18232e;
+      border: 1px solid #344454;
+      color: #9fb0c2;
+      font-size: 10px;
+      font-weight: 700;
+    }
+    .domain-chip::before {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #35d28b;
+    }
     .video-help { margin-top: 7px; color: #78899a; font-size: 11px; line-height: 1.5; }
     .video-table { width: 100%; border-collapse: collapse; min-width: 900px; }
     .video-table th, .video-table td { padding: 13px 11px; border-bottom: 1px solid #25313d; text-align: left; font-size: 12px; }
@@ -800,6 +856,25 @@
           </div>
         </div>
 
+        <div class="domain-card">
+          <div class="domain-card-head">
+            <div>
+              <h2 class="section-title" style="margin-bottom:5px">Domain Player</h2>
+              <p class="page-description" style="margin-top:0">Setiap video otomatis mendapat domain acak. Kecualikan domain yang tidak ingin dipakai.</p>
+            </div>
+            <div class="toolbar-actions">
+              <button type="button" class="secondary-button" id="reshuffleDomainsButton">🎲 Acak Ulang Domain</button>
+            </div>
+          </div>
+          <label class="setting-toggle"><input type="checkbox" id="autoRandomDomain" checked> Acak otomatis (matikan untuk memilih satu domain manual)</label>
+          <div id="manualDomainRow" hidden>
+            <label class="field-label" for="manualDomainSelect">Domain manual</label>
+            <select class="video-select" id="manualDomainSelect"></select>
+          </div>
+          <div class="domain-list" id="domainList"></div>
+          <p class="manager-message" id="domainMessage" role="status" aria-live="polite" style="margin:10px 0 0"></p>
+        </div>
+
         <div class="table-card">
           <div class="table-wrap">
             <table class="video-table">
@@ -1020,6 +1095,12 @@
       const publishedPlayerUrl = document.getElementById("publishedPlayerUrl");
       const copyPublishedUrlButton = document.getElementById("copyPublishedUrlButton");
       const openPublishedUrlButton = document.getElementById("openPublishedUrlButton");
+      const autoRandomDomainInput = document.getElementById("autoRandomDomain");
+      const manualDomainRow = document.getElementById("manualDomainRow");
+      const manualDomainSelect = document.getElementById("manualDomainSelect");
+      const domainList = document.getElementById("domainList");
+      const domainMessage = document.getElementById("domainMessage");
+      const reshuffleDomainsButton = document.getElementById("reshuffleDomainsButton");
       const adsForm = document.getElementById("adsPlayerForm");
       const adsLpForm = document.getElementById("adsLpForm");
       const histatsForm = document.getElementById("histatsForm");
@@ -1044,6 +1125,231 @@
 
       let verificationInProgress = false;
       let accessGranted = false;
+
+      const PLAYER_DOMAINS = [
+        "https://player-website.pages.dev",
+        "https://vidring.pages.dev",
+        "https://vidpulse.pages.dev",
+        "https://vidbloom.pages.dev",
+        "https://vidcanvas.pages.dev",
+        "https://vidsphere.pages.dev",
+        "https://vidharbor.pages.dev",
+        "https://watchmint.pages.dev",
+        "https://movibase.pages.dev",
+        "https://tontonin.pages.dev",
+        "https://tontonvid.pages.dev",
+      ];
+      const PLAYER_DOMAIN_STORAGE_KEY = "player-domain-settings-v1";
+      const playerDomainSettings = {
+        autoRandom: true,
+        manualDomain: PLAYER_DOMAINS[0],
+        excluded: [],
+        assignments: {},
+        lastPicked: null,
+      };
+
+      function setDomainMessage(message, type = "") {
+        domainMessage.textContent = message;
+        domainMessage.className = `manager-message ${type}`.trim();
+      }
+
+      function loadPlayerDomainSettings() {
+        try {
+          const raw = localStorage.getItem(PLAYER_DOMAIN_STORAGE_KEY);
+          if (!raw) return;
+          const saved = JSON.parse(raw);
+          if (typeof saved.autoRandom === "boolean") {
+            playerDomainSettings.autoRandom = saved.autoRandom;
+          }
+          if (PLAYER_DOMAINS.includes(saved.manualDomain)) {
+            playerDomainSettings.manualDomain = saved.manualDomain;
+          }
+          if (Array.isArray(saved.excluded)) {
+            playerDomainSettings.excluded = saved.excluded.filter((domain) =>
+              PLAYER_DOMAINS.includes(domain)
+            );
+          }
+          if (saved.assignments && typeof saved.assignments === "object") {
+            playerDomainSettings.assignments = saved.assignments;
+          }
+        } catch (error) {
+          console.warn("Gagal membaca pengaturan domain player:", error);
+        }
+      }
+
+      function savePlayerDomainSettings() {
+        try {
+          localStorage.setItem(
+            PLAYER_DOMAIN_STORAGE_KEY,
+            JSON.stringify({
+              autoRandom: playerDomainSettings.autoRandom,
+              manualDomain: playerDomainSettings.manualDomain,
+              excluded: playerDomainSettings.excluded,
+              assignments: playerDomainSettings.assignments,
+            })
+          );
+        } catch (error) {
+          console.warn("Gagal menyimpan pengaturan domain player:", error);
+        }
+      }
+
+      function countActivePlayerDomains() {
+        return PLAYER_DOMAINS.filter(
+          (domain) => !playerDomainSettings.excluded.includes(domain)
+        ).length;
+      }
+
+      function getActivePlayerDomains() {
+        const active = PLAYER_DOMAINS.filter(
+          (domain) => !playerDomainSettings.excluded.includes(domain)
+        );
+        return active.length ? active : PLAYER_DOMAINS.slice();
+      }
+
+      function pickPlayerDomain() {
+        const pool = getActivePlayerDomains();
+
+        if (!playerDomainSettings.autoRandom) {
+          const manual = pool.includes(playerDomainSettings.manualDomain)
+            ? playerDomainSettings.manualDomain
+            : pool[0];
+          playerDomainSettings.lastPicked = manual;
+          return manual;
+        }
+
+        if (pool.length === 1) {
+          playerDomainSettings.lastPicked = pool[0];
+          return pool[0];
+        }
+
+        let picked = pool[0];
+        for (let attempt = 0; attempt < 20; attempt += 1) {
+          picked = pool[Math.floor(Math.random() * pool.length)];
+          if (picked !== playerDomainSettings.lastPicked) break;
+        }
+        playerDomainSettings.lastPicked = picked;
+        return picked;
+      }
+
+      function getPlayerDomainForVideo(videoId) {
+        const pool = getActivePlayerDomains();
+        const assigned = playerDomainSettings.assignments[videoId];
+        if (assigned && pool.includes(assigned)) return assigned;
+
+        const picked = pickPlayerDomain();
+        playerDomainSettings.assignments[videoId] = picked;
+        return picked;
+      }
+
+      function buildPlayerUrl(videoId, domain) {
+        const base = domain || getPlayerDomainForVideo(videoId);
+        return `${base}/?mov=${encodeURIComponent(videoId)}`;
+      }
+
+      function shortDomainLabel(domain) {
+        return domain.replace(/^https:\/\//, "").replace(/\.pages\.dev$/, "");
+      }
+
+      function renderPlayerDomainControls() {
+        autoRandomDomainInput.checked = playerDomainSettings.autoRandom;
+        manualDomainRow.hidden = playerDomainSettings.autoRandom;
+        manualDomainSelect.disabled = playerDomainSettings.autoRandom;
+
+        manualDomainSelect.replaceChildren();
+        PLAYER_DOMAINS.forEach((domain) => {
+          const option = document.createElement("option");
+          option.value = domain;
+          option.textContent = domain.replace("https://", "");
+          manualDomainSelect.appendChild(option);
+        });
+        manualDomainSelect.value = playerDomainSettings.manualDomain;
+
+        domainList.replaceChildren();
+        PLAYER_DOMAINS.forEach((domain) => {
+          const excluded = playerDomainSettings.excluded.includes(domain);
+          const item = document.createElement("div");
+          item.className = `domain-item${excluded ? " excluded" : ""}`;
+
+          const name = document.createElement("span");
+          name.className = "domain-name";
+          name.textContent = domain.replace("https://", "");
+          name.title = domain;
+
+          const toggle = document.createElement("button");
+          toggle.type = "button";
+          toggle.className = "action-button";
+          toggle.textContent = excluded ? "Pakai Lagi" : "Kecualikan";
+          toggle.addEventListener("click", () => toggleDomainExclusion(domain));
+
+          item.append(name, toggle);
+          domainList.appendChild(item);
+        });
+      }
+
+      function applyPlayerDomainSettingsChange() {
+        savePlayerDomainSettings();
+        renderPlayerDomainControls();
+        if (videosCache) renderVideos(videosCache);
+      }
+
+      function toggleDomainExclusion(domain) {
+        const index = playerDomainSettings.excluded.indexOf(domain);
+        const label = domain.replace("https://", "");
+
+        if (index >= 0) {
+          playerDomainSettings.excluded.splice(index, 1);
+          setDomainMessage(`${label} dipakai lagi untuk pemilihan acak.`, "success");
+        } else {
+          if (countActivePlayerDomains() <= 1) {
+            setDomainMessage("Minimal satu domain harus tetap dipakai.", "error");
+            return;
+          }
+          playerDomainSettings.excluded.push(domain);
+          if (playerDomainSettings.manualDomain === domain) {
+            playerDomainSettings.manualDomain = getActivePlayerDomains()[0];
+          }
+          setDomainMessage(`${label} dikecualikan dari pemilihan acak.`, "success");
+        }
+
+        applyPlayerDomainSettingsChange();
+      }
+
+      function reshufflePlayerDomains() {
+        playerDomainSettings.assignments = {};
+        playerDomainSettings.lastPicked = null;
+        savePlayerDomainSettings();
+        renderPlayerDomainControls();
+        if (videosCache) renderVideos(videosCache);
+        const total = videosCache ? videosCache.length : 0;
+        setDomainMessage(`Domain diacak ulang untuk ${total} video.`, "success");
+      }
+
+      autoRandomDomainInput.addEventListener("change", () => {
+        playerDomainSettings.autoRandom = autoRandomDomainInput.checked;
+        playerDomainSettings.assignments = {};
+        setDomainMessage(
+          playerDomainSettings.autoRandom
+            ? "Mode acak otomatis aktif."
+            : `Mode manual: semua video memakai ${shortDomainLabel(playerDomainSettings.manualDomain)}.`,
+          "success"
+        );
+        applyPlayerDomainSettingsChange();
+      });
+
+      manualDomainSelect.addEventListener("change", () => {
+        playerDomainSettings.manualDomain = manualDomainSelect.value;
+        playerDomainSettings.assignments = {};
+        applyPlayerDomainSettingsChange();
+        setDomainMessage(
+          `Domain manual: ${shortDomainLabel(playerDomainSettings.manualDomain)}.`,
+          "success"
+        );
+      });
+
+      reshuffleDomainsButton.addEventListener("click", reshufflePlayerDomains);
+
+      loadPlayerDomainSettings();
+      renderPlayerDomainControls();
 
       function showSkeletonRows(tableBody, columns, rows = 5) {
         tableBody.innerHTML = "";
@@ -1144,7 +1450,8 @@
         saveVideoButton.disabled = true;
         try {
           const data = await publishConfigNow();
-          const playerUrl = `https://player-website.pages.dev/?mov=${encodeURIComponent(videoId)}`;
+          const playerUrl = buildPlayerUrl(videoId);
+          savePlayerDomainSettings();
           publishedPlayerUrl.value = playerUrl;
           publishedUrlCard.hidden = false;
           setPublishConfigMessage(
@@ -1910,6 +2217,13 @@
           return;
         }
 
+        const knownVideoIds = new Set(videos.map((video) => video.video_id));
+        Object.keys(playerDomainSettings.assignments).forEach((videoId) => {
+          if (!knownVideoIds.has(videoId)) {
+            delete playerDomainSettings.assignments[videoId];
+          }
+        });
+
         videos.forEach((video) => {
           const row = document.createElement("tr");
           row.appendChild(createCell(video.video_id, "video-id-cell"));
@@ -1926,9 +2240,15 @@
 
           row.appendChild(createCell(video.video_url, "video-url-cell"));
 
-          const playerUrl = `https://player-website.pages.dev/?mov=${encodeURIComponent(video.video_id)}`;
+          const playerDomain = getPlayerDomainForVideo(video.video_id);
+          const playerUrl = buildPlayerUrl(video.video_id, playerDomain);
           const playerUrlCell = document.createElement("td");
           playerUrlCell.className = "player-url-cell";
+
+          const domainChip = document.createElement("span");
+          domainChip.className = "domain-chip";
+          domainChip.textContent = shortDomainLabel(playerDomain);
+          domainChip.title = playerDomain;
 
           const playerUrlLink = document.createElement("a");
           playerUrlLink.className = "player-url-link";
@@ -1963,7 +2283,7 @@
           });
 
           playerUrlActions.append(copyPlayerUrlButton, openPlayerUrlButton);
-          playerUrlCell.append(playerUrlLink, playerUrlActions);
+          playerUrlCell.append(domainChip, playerUrlLink, playerUrlActions);
           row.appendChild(playerUrlCell);
 
           const statusCell = document.createElement("td");
@@ -2002,6 +2322,8 @@
           row.appendChild(actionCell);
           videosTableBody.appendChild(row);
         });
+
+        savePlayerDomainSettings();
       }
 
       async function loadVideos(forceReload = false) {
