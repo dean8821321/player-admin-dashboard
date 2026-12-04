@@ -21,6 +21,7 @@ const ALLOWED_VIDEO_HOSTS = new Set([
   "media.slicedrive.com",
   "cdn.slicedrive.net",
   "cdn.slicedrive.cloud",
+  "qu.ax",
 ]);
 const VIDEO_ID_PATTERN = /^[A-Za-z0-9_-]{1,80}$/;
 const LP_AD_POSITIONS = new Set(["top", "bottom", "both"]);
