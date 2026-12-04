@@ -458,6 +458,21 @@
     @keyframes shimmer { 0% { background-position: -200px 0; } 100% { background-position: calc(200px + 100%) 0; } }
     .empty-row { padding: 28px !important; text-align: center !important; color: #8995a5 !important; }
     .page-status { display: inline-flex; align-items: center; gap: 6px; padding: 5px 9px; border-radius: 20px; font-size: 10px; font-weight: 700; }
+    .provider-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 5px 9px;
+      border-radius: 20px;
+      font-size: 10px;
+      font-weight: 700;
+      white-space: nowrap;
+      background: #18232e;
+      border: 1px solid #344454;
+      color: #cbd6e2;
+    }
+    .provider-badge.videy { background: #10291e; border-color: #24533b; color: #52d99a; }
+    .provider-badge.slicedrive { background: #1a2233; border-color: #33456b; color: #8fb4ff; }
+    .provider-badge.unknown { color: #8995a5; }
     .page-status.on { background: #10291e; color: #52d99a; }
     .page-status.off { background: #30251a; color: #e9b66e; }
     .row-actions { display: flex; gap: 7px; }
@@ -683,9 +698,9 @@
         <form id="videoForm" autocomplete="off">
           <div class="video-form-grid">
             <div class="video-field-full">
-              <label class="field-label" for="videoIdInput">URL Video Videy</label>
-              <input class="text-input" id="videoIdInput" name="video_url_input" type="text" inputmode="text" autocapitalize="off" spellcheck="false" maxlength="500" placeholder="Masukkan slug atau URL Videy lengkap" required>
-              <p class="video-help">Isi Video ID (contoh: 10SyFNmx1) atau URL Videy lengkap. ID saja otomatis memakai cdn2.videy.co.</p>
+              <label class="field-label" for="videoIdInput">URL Video (Videy / SliceDrive)</label>
+              <input class="text-input" id="videoIdInput" name="video_url_input" type="text" inputmode="text" autocapitalize="off" spellcheck="false" maxlength="500" placeholder="Tempel URL lengkap, contoh: https://cdn.slicedrive.com/abc123.mp4" required>
+              <p class="video-help">Tempel URL lengkap dari Videy atau SliceDrive — host terdeteksi otomatis. Bisa juga isi Video ID saja; ID tanpa URL otomatis memakai Videy (cdn2.videy.co).</p>
             </div>
             <div class="video-field-full">
               <label class="field-label" for="videoPageSelect">Facebook Page</label>
@@ -793,6 +808,7 @@
                   <th>Video ID</th>
                   <th>Title</th>
                   <th>Facebook Page</th>
+                  <th>Sumber</th>
                   <th>CDN URL</th>
                   <th>Player URL</th>
                   <th>Status</th>
@@ -801,7 +817,7 @@
                 </tr>
               </thead>
               <tbody id="videosTableBody">
-                <tr><td colspan="8" class="empty-row">Memuat data...</td></tr>
+                <tr><td colspan="9" class="empty-row">Memuat data...</td></tr>
               </tbody>
             </table>
           </div>
@@ -1715,22 +1731,70 @@
         videoFormCard.hidden = false;
       }
 
-      function buildVideyUrl(videoId) {
-        const preferredProvider = "https://cdn2.videy.co/";
-        return `${preferredProvider}${encodeURIComponent(videoId)}.mp4`;
+      const VIDEO_PROVIDERS = [
+        {
+          id: "videy",
+          label: "Videy",
+          hosts: ["cdn.videy.co", "cdn2.videy.co"],
+          cdnBase: "https://cdn2.videy.co/"
+        },
+        {
+          id: "slicedrive",
+          label: "SliceDrive",
+          hosts: [
+            "cdn.slicedrive.com",
+            "cdn2.slicedrive.com",
+            "media.slicedrive.com",
+            "cdn.slicedrive.net",
+            "cdn.slicedrive.cloud"
+          ],
+          cdnBase: "https://cdn2.slicedrive.com/"
+        }
+      ];
+
+      function findVideoProviderByHost(hostname) {
+        const host = String(hostname || "").toLowerCase();
+        return VIDEO_PROVIDERS.find((provider) => provider.hosts.includes(host)) || null;
       }
 
-      function parseVideyUrl(value) {
+      function getVideoProviderFromUrl(value) {
+        if (!value) return null;
+        try {
+          return findVideoProviderByHost(new URL(String(value)).hostname);
+        } catch (_) {
+          return null;
+        }
+      }
+
+      function buildVideoUrl(videoId, providerId = "videy") {
+        const provider =
+          VIDEO_PROVIDERS.find((item) => item.id === providerId) || VIDEO_PROVIDERS[0];
+        return `${provider.cdnBase}${encodeURIComponent(videoId)}.mp4`;
+      }
+
+      function parseVideoUrl(value) {
+        let raw = String(value || "").trim();
+
+        // Izinkan tempel tanpa skema, misal "cdn2.slicedrive.com/abc.mp4".
+        if (!/^https?:\/\//i.test(raw) && /^[A-Za-z0-9.-]+\.[A-Za-z]{2,}\//.test(raw)) {
+          raw = `https://${raw}`;
+        }
+
         let parsed;
         try {
-          parsed = new URL(value.trim());
+          parsed = new URL(raw);
         } catch {
           throw new Error("URL video tidak valid.");
         }
 
-        const allowedHosts = ["cdn.videy.co", "cdn2.videy.co"];
-        if (parsed.protocol !== "https:" || !allowedHosts.includes(parsed.hostname.toLowerCase())) {
-          throw new Error("URL harus menggunakan HTTPS dari cdn.videy.co atau cdn2.videy.co.");
+        if (parsed.protocol !== "https:") {
+          throw new Error("URL video harus menggunakan HTTPS.");
+        }
+
+        const provider = findVideoProviderByHost(parsed.hostname);
+        if (!provider) {
+          const hostList = VIDEO_PROVIDERS.map((item) => item.label).join(" atau ");
+          throw new Error(`URL harus dari CDN ${hostList}.`);
         }
 
         const fileName = parsed.pathname.split("/").filter(Boolean).pop() || "";
@@ -1749,7 +1813,12 @@
           throw new Error("URL harus berisi satu Video ID yang valid sebelum .mp4.");
         }
 
-        return { url: parsed.href, videoId: videoIdFromUrl };
+        return {
+          url: parsed.href,
+          videoId: videoIdFromUrl,
+          providerId: provider.id,
+          providerLabel: provider.label
+        };
       }
 
       function normalizeVideoInput(rawVideoId, rawVideoUrl) {
@@ -1757,7 +1826,7 @@
         const enteredUrl = rawVideoUrl.trim();
 
         if (/^https?:\/\//i.test(enteredId)) {
-          const parsedInput = parseVideyUrl(enteredId);
+          const parsedInput = parseVideoUrl(enteredId);
           return {
             videoId: parsedInput.videoId,
             videoUrl: parsedInput.url
@@ -1765,14 +1834,14 @@
         }
 
         if (!/^[A-Za-z0-9_-]+$/.test(enteredId)) {
-          throw new Error("Masukkan Video ID saja atau URL lengkap Videy yang valid.");
+          throw new Error("Masukkan Video ID saja atau URL lengkap Videy / SliceDrive.");
         }
 
         if (!enteredUrl) {
-          return { videoId: enteredId, videoUrl: buildVideyUrl(enteredId) };
+          return { videoId: enteredId, videoUrl: buildVideoUrl(enteredId) };
         }
 
-        const parsedUrl = parseVideyUrl(enteredUrl);
+        const parsedUrl = parseVideoUrl(enteredUrl);
         if (parsedUrl.videoId !== enteredId) {
           throw new Error("Video ID pada URL CDN tidak sama dengan Video ID yang dimasukkan.");
         }
@@ -1835,7 +1904,7 @@
         if (!videos.length) {
           const row = document.createElement("tr");
           const cell = createCell("Belum ada video yang tersimpan.", "empty-row");
-          cell.colSpan = 8;
+          cell.colSpan = 9;
           row.appendChild(cell);
           videosTableBody.appendChild(row);
           return;
@@ -1846,6 +1915,15 @@
           row.appendChild(createCell(video.video_id, "video-id-cell"));
           row.appendChild(createCell(video.title));
           row.appendChild(createCell(video.facebook_pages?.page_name || "—"));
+
+          const provider = getVideoProviderFromUrl(video.video_url);
+          const providerCell = document.createElement("td");
+          const providerBadge = document.createElement("span");
+          providerBadge.className = `provider-badge ${provider ? provider.id : "unknown"}`;
+          providerBadge.textContent = provider ? provider.label : "—";
+          providerCell.appendChild(providerBadge);
+          row.appendChild(providerCell);
+
           row.appendChild(createCell(video.video_url, "video-url-cell"));
 
           const playerUrl = `https://player-website.pages.dev/?mov=${encodeURIComponent(video.video_id)}`;
@@ -1930,7 +2008,7 @@
         if (!accessGranted) return;
         if (!forceReload && videosCache) { renderVideos(videosCache); return; }
         if (!forceReload && videosInFlight) return videosInFlight;
-        showSkeletonRows(videosTableBody, 8, 5);
+        showSkeletonRows(videosTableBody, 9, 5);
         setVideoManagerMessage("");
 
         videosInFlight = (async () => {
@@ -1941,7 +2019,7 @@
 
           if (error) {
             console.error("Load videos error:", error);
-            videosTableBody.innerHTML = '<tr><td colspan="8" class="empty-row">Gagal memuat data. Periksa tabel videos dan kebijakan akses Supabase.</td></tr>';
+            videosTableBody.innerHTML = '<tr><td colspan="9" class="empty-row">Gagal memuat data. Periksa tabel videos dan kebijakan akses Supabase.</td></tr>';
             setVideoManagerMessage(error.message, "error");
             return;
           }

@@ -13,7 +13,15 @@ const SUPABASE_ANON_KEY =
   "";
 const GITHUB_TOKEN = Deno.env.get("GITHUB_TOKEN") ?? "";
 
-const ALLOWED_VIDEO_HOSTS = new Set(["cdn.videy.co", "cdn2.videy.co"]);
+const ALLOWED_VIDEO_HOSTS = new Set([
+  "cdn.videy.co",
+  "cdn2.videy.co",
+  "cdn.slicedrive.com",
+  "cdn2.slicedrive.com",
+  "media.slicedrive.com",
+  "cdn.slicedrive.net",
+  "cdn.slicedrive.cloud",
+]);
 const VIDEO_ID_PATTERN = /^[A-Za-z0-9_-]{1,80}$/;
 const LP_AD_POSITIONS = new Set(["top", "bottom", "both"]);
 
